@@ -70,3 +70,24 @@ Das Studio prüft beim Öffnen und alle sechs Stunden GitHub auf stabile Release
 Installer herunterladen und nach Bestätigung starten. Die Prüfsumme wird vor dem
 Start kontrolliert. Ohne Internet bleibt das Studio benutzbar.
 '''
+
+HELP += """
+
+BIBLIOTHEK VERWALTEN
+Fahrt auswählen und „Umbenennen“ (F2) oder „Löschen“ (Entf) drücken.
+Mehrere Fahrten mit Strg/Umschalt markieren; „Alle auswählen“ markiert die sichtbare Liste.
+Suche und „Nur aktuelle Welt“ grenzen die Liste ein. Grün kennzeichnet die laufende Fahrt.
+
+EXPORT / IMPORT
+„Auswahl exportieren“ speichert nur markierte Fahrten als .vrccamera-Paket.
+Enthalten sind Namen, Weltzuordnung, vollständige JSON-Dateien sowie Kamera-/Spout-
+und Wiederholungs-Einstellungen. Netzwerkadressen und Zugriffsschlüssel bleiben lokal.
+„Paket importieren“ bietet Hinzufügen oder Ersetzen bei gleichem Namen und gleicher Welt.
+Andere Fahrten bleiben erhalten. Einstellungen können optional übernommen werden.
+Dateien landen immer unter Datenordner/camera_paths; ursprüngliche Benutzerpfade
+sind nicht erforderlich. Bestehende Fahrten werden aus der Datenbank übernommen,
+auch wenn die Originaldatei fehlt. IDs bleiben beim Umbenennen und Ersetzen erhalten.
+Vor Migration, Import oder Löschen wird eine Datenbanksicherung unter backups angelegt.
+Zum Wiederherstellen Datenbank aus der Sicherung bei geschlossenem Studio zurückkopieren.
+Welt-Slots in Companion richten sich nach Namen: Umbenennen kann ihre Reihenfolge ändern.
+"""

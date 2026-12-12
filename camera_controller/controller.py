@@ -20,6 +20,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from version import VERSION
 import updates
+from library import Library
 from help_content import HELP
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +79,7 @@ def world_from_log(text):
             current = pending
     return current
 
-class Controller:
+class Controller(Library):
     def __init__(self, db=DB, logs=DEFAULT_LOGS, receive_port=9001, auto_port=False):
         self.db, self.logs = Path(db), Path(logs)
         self.lock = threading.RLock()
@@ -116,6 +117,10 @@ class Controller:
             CREATE TABLE IF NOT EXISTS camera_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS camera_paths(id INTEGER PRIMARY KEY,name TEXT NOT NULL,world_id TEXT NOT NULL,payload TEXT NOT NULL,source TEXT NOT NULL,updated REAL NOT NULL);''')
             c.execute('CREATE TABLE IF NOT EXISTS camera_worlds(world_id TEXT PRIMARY KEY,name TEXT NOT NULL)')
+        if not self.setting('managed_library_v1',False):
+            self.backup_library()
+            self.sync_library()
+            self.set_setting('managed_library_v1',True)
         self.sock = None
         self.bind_socket()
         threading.Thread(target=self.receive, daemon=True).start()
@@ -316,7 +321,9 @@ class Controller:
             raise ValueError('OSC-Paket zu groß.')
         with self.connection() as c:
             cur = c.execute('INSERT INTO camera_paths(name,world_id,payload,source,updated) VALUES(?,?,?,?,?)', (name, world_id, payload, str(path), time.time()))
-            return cur.lastrowid
+            ident = cur.lastrowid
+        self.sync_library()
+        return ident
 
     def worlds(self):
         worlds = {}
@@ -366,6 +373,7 @@ class Controller:
                         match=WORLD.search(row['location'] or '')
                         if match:
                             dest.execute('INSERT OR REPLACE INTO camera_worlds VALUES(?,?)',(match.group(),row['world'] or match.group()))
+            self.sync_library()
             return count
         finally:
             src.close()
@@ -529,21 +537,27 @@ def api(controller, port, host='127.0.0.1'):
 def gui(c, api_port):
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox, simpledialog
+    if sys.platform == 'win32':
+        import ctypes
+        try: ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError): pass
     root = tk.Tk()
     root.title(f'VRC Kameracontroller · {VERSION}')
-    root.geometry('1120x740')
-    root.minsize(960, 640)
+    scale = root.winfo_fpixels('1i') / 96
+    screen_w,screen_h=root.winfo_screenwidth()-60,root.winfo_screenheight()-100
+    root.geometry(f'{min(int(960*scale),screen_w)}x{min(int(670*scale),screen_h)}')
+    root.minsize(min(int(800*scale),screen_w), min(int(580*scale),screen_h))
     root.configure(bg='#10141e')
     style = ttk.Style(root)
     style.theme_use('clam')
     style.configure('.', font=('Segoe UI', 11), background='#10141e', foreground='#e7edf8')
     style.configure('TFrame', background='#10141e')
     style.configure('TLabel', background='#10141e', foreground='#a6b4cd')
-    style.configure('Title.TLabel', font=('Segoe UI Semibold', 28), foreground='#f4f7ff')
+    style.configure('Title.TLabel', font=('Segoe UI Semibold', 18), foreground='#f4f7ff')
     style.configure('Card.TFrame', background='#1a2232')
     style.configure('Card.TLabel', background='#1a2232', foreground='#a6b4cd')
-    style.configure('Value.TLabel', background='#1a2232', foreground='#f4f7ff', font=('Segoe UI Semibold', 16))
-    style.configure('TButton', padding=(18,12), background='#273349', foreground='#e7edf8', borderwidth=0)
+    style.configure('Value.TLabel', background='#1a2232', foreground='#f4f7ff', font=('Segoe UI Semibold', 12))
+    style.configure('TButton', padding=(10,7), background='#273349', foreground='#e7edf8', borderwidth=0)
     style.configure('TEntry', fieldbackground='#202b3e', foreground='#f4f7ff', insertcolor='#ffffff', padding=8,
                     selectbackground='#6c5ce7', selectforeground='#ffffff')
     style.map('TEntry', fieldbackground=[('disabled','#1a2232'),('!disabled','#202b3e')],
@@ -564,32 +578,45 @@ def gui(c, api_port):
     style.map('TButton', background=[('active','#364866'),('disabled','#1a2232')],foreground=[('disabled','#65738b')])
     style.configure('Accent.TButton', background='#6c5ce7', foreground='white')
     style.map('Accent.TButton', background=[('active','#8575ff'),('disabled','#302e4b')])
-    style.configure('Treeview', background='#1a2232', fieldbackground='#1a2232', foreground='#e7edf8', rowheight=48, borderwidth=0)
-    style.configure('Treeview.Heading', background='#202b3e',foreground='#a6b4cd',padding=12,font=('Segoe UI Semibold',10))
+    style.configure('Treeview', background='#1a2232', fieldbackground='#1a2232', foreground='#e7edf8', rowheight=int(34*scale), borderwidth=0)
+    style.configure('Treeview.Heading', background='#202b3e',foreground='#a6b4cd',padding=7,font=('Segoe UI Semibold',10))
     style.map('Treeview',background=[('selected','#393764')],foreground=[('selected','#ffffff')])
-    frame = ttk.Frame(root, padding=30)
+    frame = ttk.Frame(root, padding=int(14*scale))
     frame.pack(fill='both', expand=True)
-    ttk.Label(frame, text='BEERHIDEOUT  /  CAMERA STUDIO', foreground='#958aff',font=('Segoe UI Semibold',10)).pack(anchor='w')
-    ttk.Label(frame, text='Deine Perspektive. Ein Klick.', style='Title.TLabel').pack(anchor='w',pady=(10,6))
-    ttk.Label(frame, text='Kamerafahrten verwalten und live steuern. Dein Studio bleibt auch ohne VRChat bereit.').pack(anchor='w')
+    ttk.Label(frame, text='Camera Studio', style='Title.TLabel').pack(anchor='w',pady=(10,6))
     cards = ttk.Frame(frame)
-    cards.pack(fill='x',pady=24)
+    cards.pack(fill='x',pady=(8,12))
     variables = {}
     for index,(key,title,initial) in enumerate([('connection','VERBINDUNG','Wird geprüft …'),('world','AKTUELLE WELT','Noch keine Welt'),('playback','KAMERA','Bereit')]):
         cards.columnconfigure(index,weight=1,uniform='cards')
-        card=ttk.Frame(cards,style='Card.TFrame',padding=18)
+        card=ttk.Frame(cards,style='Card.TFrame',padding=10)
         card.grid(row=0,column=index,sticky='nsew',padx=(0,10 if index<2 else 0))
         ttk.Label(card,text=title,style='Card.TLabel',font=('Segoe UI Semibold',9)).pack(anchor='w')
         variables[key]=tk.StringVar(value=initial)
-        ttk.Label(card,textvariable=variables[key],style='Value.TLabel',wraplength=290).pack(anchor='w',pady=(10,0))
+        ttk.Label(card,textvariable=variables[key],style='Value.TLabel',wraplength=int(250*scale)).pack(anchor='w',pady=(4,0))
     status = tk.StringVar(value='Du kannst Fahrten auch ohne geöffnetes VRChat hinzufügen.')
-    ttk.Label(frame,text='Deine Kamerafahrten',font=('Segoe UI Semibold',16),foreground='#f4f7ff').pack(anchor='w')
-    tree = ttk.Treeview(frame, columns=('id', 'name', 'world', 'available'), show='headings', height=4)
+    ttk.Label(frame,text='Kamerafahrten · Mehrfachauswahl mit Strg / Umschalt',font=('Segoe UI Semibold',11),foreground='#f4f7ff').pack(anchor='w')
+    list_area=ttk.Frame(frame)
+    list_area.pack(fill='both',expand=True,pady=8)
+    tree = ttk.Treeview(list_area, columns=('id', 'name', 'world', 'available'), show='headings', height=6, selectmode='extended')
     for col, label, width in [('id','ID',45), ('name','Kamerafahrt',260), ('world','Welt',360), ('available','Status',140)]:
         tree.heading(col, text=label)
         tree.column(col, width=width)
-    tree.pack(fill='both', expand=True, pady=14)
+    tree.pack(side='left',fill='both', expand=True)
+    scrollbar=ttk.Scrollbar(list_area,orient='vertical',command=tree.yview)
+    tree.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side='right',fill='y')
+    tree.tag_configure('active',background='#244c42',foreground='#ffffff')
+    for column in tree['columns']:
+        tree.column(column,minwidth=int(45*scale),width=int(tree.column(column,'width')*scale))
     tree.tag_configure('unavailable',foreground='#7888a3')
+    filterbar=ttk.Frame(frame)
+    filterbar.pack(fill='x',before=list_area,pady=(4,0))
+    ttk.Label(filterbar,text='Suchen:').pack(side='left')
+    search_var=tk.StringVar()
+    ttk.Entry(filterbar,textvariable=search_var,width=24).pack(side='left',padx=8)
+    current_only=tk.BooleanVar(value=False)
+    ttk.Checkbutton(filterbar,text='Nur aktuelle Welt',variable=current_only).pack(side='left')
     events = queue.Queue()
     latest = {}
     quit_event = threading.Event()
@@ -606,6 +633,7 @@ def gui(c, api_port):
         ids = tree.selection()
         if not ids:
             raise ValueError('Bitte eine Fahrt auswählen.')
+        if len(ids)!=1: raise ValueError('Bitte genau eine Fahrt auswählen.')
         return int(ids[0])
     def add():
         filename = filedialog.askopenfilename(title='VRChat-Dolly-Export auswählen', filetypes=[('Dolly JSON','*.json')], initialdir=str(Path.home()/'Documents/VRChat/CameraPaths'))
@@ -632,6 +660,50 @@ def gui(c, api_port):
             except Exception as exc:
                 messagebox.showerror('Import', str(exc), parent=win)
         ttk.Button(box, text='Fahrt speichern', command=save).pack(pady=12)
+    def rename():
+        try:
+            ident=selected()
+            old=tree.item(str(ident),'values')[1]
+            name=simpledialog.askstring('Fahrt umbenennen','Neuer Name:',initialvalue=old,parent=root)
+            if name is not None:
+                c.rename_path(ident,name)
+        except Exception as exc: messagebox.showerror('Umbenennen',str(exc),parent=root)
+    def delete():
+        ids=[int(i) for i in tree.selection()]
+        if not ids: return
+        if messagebox.askyesno('Fahrten löschen',f'{len(ids)} ausgewählte Fahrt(en) löschen?\nVorher wird eine Sicherung angelegt.',parent=root):
+            run(lambda:c.delete_paths(ids))
+    def export():
+        ids=[int(i) for i in tree.selection()]
+        if not ids:
+            messagebox.showinfo('Export','Fahrten in der Liste auswählen. Mit Strg oder Umschalt kannst du mehrere markieren.',parent=root)
+            return
+        path=filedialog.asksaveasfilename(parent=root,title=f'{len(ids)} ausgewählte Fahrten exportieren',defaultextension='.vrccamera',filetypes=[('Camera-Studio-Paket','*.vrccamera')])
+        if path:
+            try:
+                count=c.export_library(path,ids)
+                messagebox.showinfo('Export',f'{count} Fahrten inklusive JSON-Dateien und Wiedergabe-Einstellungen exportiert.',parent=root)
+            except Exception as exc: messagebox.showerror('Export',str(exc),parent=root)
+    def import_package():
+        path=filedialog.askopenfilename(parent=root,title='Camera-Studio-Paket importieren',filetypes=[('Camera-Studio-Paket','*.vrccamera')])
+        if not path:return
+        win=tk.Toplevel(root);win.title('Bibliothek importieren');win.transient(root)
+        box=ttk.Frame(win,padding=18);box.pack(fill='both',expand=True)
+        mode=tk.StringVar(value='add')
+        ttk.Label(box,text='Wie sollen die Fahrten übernommen werden?').pack(anchor='w',pady=8)
+        ttk.Radiobutton(box,text='Hinzufügen – bestehende Fahrten behalten',variable=mode,value='add').pack(anchor='w',pady=4)
+        ttk.Radiobutton(box,text='Überschreiben – gleicher Name + gleiche Welt ersetzen',variable=mode,value='replace').pack(anchor='w',pady=4)
+        settings=tk.BooleanVar(value=True)
+        ttk.Checkbutton(box,text='Kamera-/Spout- und Wiederholungs-Einstellungen übernehmen',variable=settings).pack(anchor='w',pady=8)
+        ttk.Label(box,text='Andere Fahrten bleiben erhalten. Automatische Sicherung vor dem Import.').pack(anchor='w')
+        def apply():
+            try:
+                count=c.import_library(path,mode.get()=='replace',settings.get())
+                prepare_var.set(c.setting('prepare_camera',True));repeat_var.set(c.setting('repeat_playback',True))
+                win.destroy()
+                messagebox.showinfo('Import',f'{count} Fahrten übernommen. Dateien liegen im verwalteten Datenordner.',parent=root)
+            except Exception as exc:messagebox.showerror('Import',str(exc),parent=win)
+        ttk.Button(box,text='Jetzt importieren',command=apply,style='Accent.TButton').pack(anchor='e',pady=10)
     def setup():
         port = simpledialog.askinteger('Ersteinrichtung', 'In VRChat OSC aktivieren.\nVRChat-Eingangsport (Standard 9000):', initialvalue=c.setting('osc_port',9000), minvalue=1,maxvalue=65535)
         if port:
@@ -714,7 +786,7 @@ def gui(c, api_port):
         threading.Thread(target=work,daemon=True).start()
     buttons = ttk.Frame(frame)
     # Reserve controls before the expanding list, including at high Windows DPI.
-    buttons.pack(fill='x', before=tree, pady=(12,0))
+    buttons.pack(fill='x', before=list_area, pady=(12,0))
     def start():
         try:
             ident=selected()
@@ -725,22 +797,29 @@ def gui(c, api_port):
     start_button.pack(side='right')
     for label, command in [('＋  Fahrt hinzufügen',add), ('Einstellungen',setup), ('■  Stopp',lambda:run(c.stop))]:
         ttk.Button(buttons,text=label,command=command).pack(side='left',padx=(0,8))
+    manage=ttk.Frame(frame)
+    manage.pack(fill='x',before=list_area,pady=(6,0))
+    for label,command in [('Umbenennen',rename),('Löschen',delete),('Auswahl exportieren',export),('Paket importieren',import_package)]:
+        ttk.Button(manage,text=label,command=command).pack(side='left',padx=(0,6))
+    ttk.Button(manage,text='Alle auswählen',command=lambda:tree.selection_set(tree.get_children())).pack(side='right')
+    selection_label=tk.StringVar(value='Keine Auswahl')
+    ttk.Label(manage,textvariable=selection_label).pack(side='right',padx=8)
     toolbar=ttk.Frame(frame)
-    toolbar.pack(fill='x',before=tree,pady=(8,0))
+    toolbar.pack(fill='x',before=list_area,pady=(8,0))
     update_label=tk.StringVar(value=f'Version {VERSION}')
     ttk.Label(toolbar,textvariable=update_label).pack(side='left')
     ttk.Button(toolbar,text='Anleitung',command=help_window).pack(side='right')
     update_button=ttk.Button(toolbar,text='Updates',command=install_update)
     update_button.pack(side='right',padx=8)
     startup_options=ttk.Frame(frame)
-    startup_options.pack(fill='x',before=tree,pady=(8,0))
+    startup_options.pack(fill='x',before=list_area,pady=(8,0))
     prepare_var=tk.BooleanVar(value=c.setting('prepare_camera',True))
     repeat_var=tk.BooleanVar(value=c.setting('repeat_playback',True))
     ttk.Checkbutton(startup_options,text='Kamera + Spout beim Start vorbereiten',variable=prepare_var,command=lambda:c.set_setting('prepare_camera',prepare_var.get())).pack(side='left')
     ttk.Checkbutton(startup_options,text='Fahrt wiederholen',variable=repeat_var,command=lambda:c.set_setting('repeat_playback',repeat_var.get())).pack(side='left',padx=16)
-    ttk.Label(frame,text='Welt-Verankerung einmal in VRChat wählen; dafür bietet OSC keinen Umschaltbefehl.',font=('Segoe UI',9),foreground='#a6b4cd').pack(anchor='w',before=tree)
-    ttk.Label(frame,textvariable=status,wraplength=1000).pack(anchor='w',pady=(12,6),before=tree)
-    ttk.Label(frame,text=f"Companion · {c.setting('api_host','127.0.0.1')}:{api_port}    /    OSC-Empfang · {c.receive_port}",font=('Segoe UI',9),foreground='#65738b').pack(anchor='w',before=tree)
+    ttk.Label(frame,text='Welt-Verankerung einmal in VRChat wählen; dafür bietet OSC keinen Umschaltbefehl.',font=('Segoe UI',9),foreground='#a6b4cd').pack(anchor='w',before=list_area)
+    ttk.Label(frame,textvariable=status,wraplength=1000).pack(anchor='w',pady=(12,6),before=list_area)
+    ttk.Label(frame,text=f"Companion · {c.setting('api_host','127.0.0.1')}:{api_port}    /    OSC-Empfang · {c.receive_port}",font=('Segoe UI',9),foreground='#65738b').pack(anchor='w',before=list_area)
     def monitor():
         while not quit_event.is_set():
             try:
@@ -752,9 +831,13 @@ def gui(c, api_port):
             quit_event.wait(2)
     def selection_changed(event=None):
         ids=tree.selection()
-        available=any(str(p['id']) in ids and p['available'] for p in latest.get('paths',[]))
+        selection_label.set(f'{len(ids)} ausgewählt' if ids else 'Keine Auswahl')
+        available=len(ids)==1 and any(str(p['id']) in ids and p['available'] for p in latest.get('paths',[]))
         start_button.configure(state='normal' if available and latest.get('configured') else 'disabled')
     tree.bind('<<TreeviewSelect>>',selection_changed)
+    tree.bind('<F2>',lambda event:rename())
+    tree.bind('<Delete>',lambda event:delete())
+    tree.bind('<Control-a>',lambda event:tree.selection_set(tree.get_children()))
     def refresh():
         try:
             while True:
@@ -802,13 +885,17 @@ def gui(c, api_port):
                     status.set('VRChat-Verbindung bestätigt. Wähle eine zur aktuellen Welt passende Kamerafahrt.')
                 keep=set()
                 for p in s['paths']:
-                    ident=str(p['id']);keep.add(ident)
+                    ident=str(p['id'])
+                    if (current_only.get() and not p['available']) or search_var.get().casefold() not in (p['name']+' '+s['world_names'].get(p['world_id'],p['world_id'])).casefold():
+                        continue
+                    keep.add(ident)
                     values=(p['id'],p['name'],s['world_names'].get(p['world_id'],p['world_id']),'Bereit' if p['available'] else 'Andere Welt' if wid else 'Warte auf VRChat')
-                    tags=() if p['available'] else ('unavailable',)
+                    tags=('active',) if p['id']==s['active_path_id'] and s['playing'] else () if p['available'] else ('unavailable',)
                     if tree.exists(ident):
                         tree.item(ident,values=values,tags=tags)
                     else:
                         tree.insert('','end',iid=ident,values=values,tags=tags)
+                    tree.move(ident,'','end')
                 for ident in tree.get_children():
                     if ident not in keep:tree.delete(ident)
                 selection_changed()

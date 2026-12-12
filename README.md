@@ -68,3 +68,16 @@ Neue Veröffentlichung: `camera_controller/version.py` erhöhen, committen und p
 Optionen: `--headless`, `--db PFAD`, `--logs ORDNER`, `--api-port 8766`, `--receive-port 9001`. Ohne freien Standard-Empfangsport wird automatisch ein eigener Port verwendet.
 
 Quellen: [VRChat Camera Dolly](https://wiki.vrchat.com/wiki/Camera_Dolly), [VRChat OSCQuery](https://docs.vrchat.com/docs/oscquery), [Companion HTTP](https://github.com/bitfocus/companion-module-generic-http/blob/master/companion/HELP.md).
+
+
+### Bibliothek ab Version 1.3
+Kompaktes, DPI-skaliertes Studio mit Suche, Weltfilter, Mehrfachauswahl,
+Umbenennen (F2), Löschen (Entf) und Export der ausgewählten Fahrten.
+`.vrccamera` ist ein ZIP-Paket mit Manifest, Namen, Welten und JSON-Fahrtdateien.
+Import: hinzufügen oder gleiche Kombination aus Name und Welt ersetzen; bestehende
+IDs bleiben beim Ersetzen erhalten. Wiedergabe-Einstellungen sind optional,
+Companion-Zugangsdaten werden nie exportiert. Vor Änderungen entstehen Sicherungen.
+Verwaltete Dateien: `%LOCALAPPDATA%/VRC-Kameracontroller/camera_paths`.
+Alte Einträge werden aus ihren Datenbank-Payloads verlustfrei übernommen, auch ohne
+ursprüngliche JSON-Dateien. Die Originaldateien bleiben unverändert.
+Companion-Weltplätze sind alphabetisch; Umbenennen ändert gegebenenfalls die Reihenfolge.
