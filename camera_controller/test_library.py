@@ -56,3 +56,14 @@ class LibraryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):c.import_library(archive,True)
                 self.assertEqual(c.paths()[0]['name'],'Old')
             finally:c.close()
+
+    def test_missing_process_output_keeps_library_available(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            c=Controller(Path(tmp)/'library.db',receive_port=0)
+            try:
+                with patch('controller.subprocess.run',return_value=SimpleNamespace(stdout=None)):
+                    self.assertIsNone(c.world())
+                    self.assertEqual(c.status()['paths'],[])
+            finally:c.close()

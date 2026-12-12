@@ -249,8 +249,8 @@ class Controller(Library):
     def world(self):
         # A historical log must never unlock playback while VRChat is closed.
         try:
-            result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq VRChat.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=3)
-            self.running = 'vrchat.exe' in result.stdout.lower()
+            result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq VRChat.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=3)
+            self.running = 'vrchat.exe' in (result.stdout or '').lower()
             if not self.running:
                 with self.lock:
                     self.playing = self.feedback_at = self.osc_at = self.query_at = None
@@ -583,9 +583,9 @@ def gui(c, api_port):
     style.map('Treeview',background=[('selected','#393764')],foreground=[('selected','#ffffff')])
     frame = ttk.Frame(root, padding=int(14*scale))
     frame.pack(fill='both', expand=True)
-    ttk.Label(frame, text='Camera Studio', style='Title.TLabel').pack(anchor='w',pady=(10,6))
+    ttk.Label(frame, text='Camera Studio', style='Title.TLabel').pack(anchor='w',pady=(0,4))
     cards = ttk.Frame(frame)
-    cards.pack(fill='x',pady=(8,12))
+    cards.pack(fill='x',pady=(4,6))
     variables = {}
     for index,(key,title,initial) in enumerate([('connection','VERBINDUNG','Wird geprüft …'),('world','AKTUELLE WELT','Noch keine Welt'),('playback','KAMERA','Bereit')]):
         cards.columnconfigure(index,weight=1,uniform='cards')
@@ -595,7 +595,6 @@ def gui(c, api_port):
         variables[key]=tk.StringVar(value=initial)
         ttk.Label(card,textvariable=variables[key],style='Value.TLabel',wraplength=int(250*scale)).pack(anchor='w',pady=(4,0))
     status = tk.StringVar(value='Du kannst Fahrten auch ohne geöffnetes VRChat hinzufügen.')
-    ttk.Label(frame,text='Kamerafahrten · Mehrfachauswahl mit Strg / Umschalt',font=('Segoe UI Semibold',11),foreground='#f4f7ff').pack(anchor='w')
     list_area=ttk.Frame(frame)
     list_area.pack(fill='both',expand=True,pady=8)
     tree = ttk.Treeview(list_area, columns=('id', 'name', 'world', 'available'), show='headings', height=6, selectmode='extended')
@@ -795,7 +794,7 @@ def gui(c, api_port):
             status.set(str(exc))
     start_button=ttk.Button(buttons,text='▶  Fahrt starten',style='Accent.TButton',command=start)
     start_button.pack(side='right')
-    for label, command in [('＋  Fahrt hinzufügen',add), ('Einstellungen',setup), ('■  Stopp',lambda:run(c.stop))]:
+    for label, command in [('＋  Fahrt hinzufügen',add), ('■  Stopp',lambda:run(c.stop))]:
         ttk.Button(buttons,text=label,command=command).pack(side='left',padx=(0,8))
     manage=ttk.Frame(frame)
     manage.pack(fill='x',before=list_area,pady=(6,0))
@@ -808,6 +807,7 @@ def gui(c, api_port):
     toolbar.pack(fill='x',before=list_area,pady=(8,0))
     update_label=tk.StringVar(value=f'Version {VERSION}')
     ttk.Label(toolbar,textvariable=update_label).pack(side='left')
+    ttk.Button(toolbar,text='Einstellungen',command=setup).pack(side='right',padx=8)
     ttk.Button(toolbar,text='Anleitung',command=help_window).pack(side='right')
     update_button=ttk.Button(toolbar,text='Updates',command=install_update)
     update_button.pack(side='right',padx=8)
@@ -817,9 +817,7 @@ def gui(c, api_port):
     repeat_var=tk.BooleanVar(value=c.setting('repeat_playback',True))
     ttk.Checkbutton(startup_options,text='Kamera + Spout beim Start vorbereiten',variable=prepare_var,command=lambda:c.set_setting('prepare_camera',prepare_var.get())).pack(side='left')
     ttk.Checkbutton(startup_options,text='Fahrt wiederholen',variable=repeat_var,command=lambda:c.set_setting('repeat_playback',repeat_var.get())).pack(side='left',padx=16)
-    ttk.Label(frame,text='Welt-Verankerung einmal in VRChat wählen; dafür bietet OSC keinen Umschaltbefehl.',font=('Segoe UI',9),foreground='#a6b4cd').pack(anchor='w',before=list_area)
-    ttk.Label(frame,textvariable=status,wraplength=1000).pack(anchor='w',pady=(12,6),before=list_area)
-    ttk.Label(frame,text=f"Companion · {c.setting('api_host','127.0.0.1')}:{api_port}    /    OSC-Empfang · {c.receive_port}",font=('Segoe UI',9),foreground='#65738b').pack(anchor='w',before=list_area)
+    ttk.Label(frame,textvariable=status,wraplength=1000).pack(anchor='w',pady=(6,4),before=list_area)
     def monitor():
         while not quit_event.is_set():
             try:
